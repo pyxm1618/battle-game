@@ -9,7 +9,7 @@ import {z} from 'zod';
 import {createAdService,type AdsConfig} from './domain/ads.ts';
 import {privacyList,newPrivacyRequest,ownPrivacyRequest} from './domain/privacy.ts';
 import {registerOpsRoutes,type OpsConfig} from './ops/index.ts';
-import {myGrowth,history,ranking,createShare,getShare,friendSync,type FriendSyncProvider} from './domain/growth.ts';
+import {myGrowth,history,ranking,weekStart,createShare,getShare,friendSync,type FriendSyncProvider} from './domain/growth.ts';
 import {BattleStore,type Rule,type Match,type MatchMode,type Question} from './db.ts';
 import {bankTopicKey,validTopic} from './domain/keys.ts';
 import {botAction,validDifficulty,type BotDifficulty} from './domain/bot.ts';
@@ -385,7 +385,18 @@ export async function createM0Server(config:Config){
     app.post('/me/privacy',async(req,res)=>{const p=await auth.authenticate(tokenFrom(req)),body=z.object({kind:z.enum(['access','delete']),reason:z.string().trim().min(1).max(500),clientRef:Intent}).strict().safeParse(req.body);if(!p){fail(res,401,'AUTH_REQUIRED');return;}if(!body.success){fail(res,400,'INVALID_PRIVACY_REQUEST');return;}const v=await newPrivacyRequest(pool,p,body.data);if(!v){fail(res,409,'REQUEST_CONFLICT');return;}res.status(201).json(v);});
     app.get('/me/growth',async(req,res)=>{const p=await auth.authenticate(tokenFrom(req));if(!p){fail(res,401,'AUTH_REQUIRED');return;}res.json(await myGrowth(pool,p));});
     app.get('/me/matches',async(req,res)=>{const p=await auth.authenticate(tokenFrom(req));if(!p){fail(res,401,'AUTH_REQUIRED');return;}const offset=Number(req.query.offset??0);if(!Number.isSafeInteger(offset)||offset<0||offset>100000){fail(res,400,'INVALID_PAGE');return;}res.json(await history(pool,p,offset));});
-    app.get('/rankings',async(req,res)=>{const p=await auth.authenticate(tokenFrom(req));if(!p){fail(res,401,'AUTH_REQUIRED');return;}const period=req.query.period??'all';if(period!=='all'&&period!=='week'){fail(res,400,'INVALID_PERIOD');return;}res.json(await ranking(pool,p,period));});
+    app.get('/rankings',async(req,res)=>{
+     res.set('Cache-Control','no-store');const p=await auth.authenticate(tokenFrom(req));if(!p){fail(res,401,'AUTH_REQUIRED');return;}
+     const period=req.query.period??'all';if(period!=='all'&&period!=='week'){fail(res,400,'INVALID_PERIOD');return;}
+     let value=await ranking(pool,p,period);
+     // A query that started in the previous week can wait for a database
+     // lock. Never label its old snapshot current when the query completes.
+     if(period==='week'&&weekStart(Date.now())!==value.startMs){
+      value=await ranking(pool,p,period);
+      if(weekStart(Date.now())!==value.startMs){fail(res,503,'RANKING_PERIOD_CHANGED');return;}
+     }
+     res.json(value);
+    });
     app.post('/me/friends/sync',async(req,res)=>{const p=await auth.authenticate(tokenFrom(req));if(!p){fail(res,401,'AUTH_REQUIRED');return;}res.json(await friendSync(pool,p,config.friendProvider));});
     app.post('/shares',async(req,res)=>{const p=await auth.authenticate(tokenFrom(req)),b=z.object({matchId:z.string().uuid()}).strict().safeParse(req.body);if(!p){fail(res,401,'AUTH_REQUIRED');return;}if(!b.success){fail(res,400,'INVALID_MATCH');return;}const share=await createShare(pool,p,b.data.matchId);if(!share){fail(res,404,'NOT_FOUND');return;}res.json(share);});
     app.get('/shares/:token',async(req,res)=>{res.set('Cache-Control','no-store');const token=z.string().regex(/^[A-Za-z0-9_-]{24}$/).safeParse(req.params.token);if(!token.success){fail(res,404,'NOT_FOUND');return;}const value=await getShare(pool,auth.mode,auth.appId,token.data);if(!value){fail(res,404,'NOT_FOUND');return;}res.json(value);});

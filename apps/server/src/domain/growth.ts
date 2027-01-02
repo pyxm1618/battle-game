@@ -1,6 +1,9 @@
 import type {Pool,PoolClient} from 'pg';
 import {randomBytes} from 'node:crypto';
 import type {Principal} from '../auth.ts';
+import {weekStart} from '../../../../packages/rules/weekly.ts';
+export {weekStart};
+import {friendGeneration,friendOwnerBinding} from '../../../../packages/platform/friend-owner.ts';
 type DB=Pick<PoolClient,'query'>;
 export type ShareSummary={mode:string;topic:string;mine:number;opponent:number;outcome:string;settledMs:number};
 const scope=(p:Principal)=>[p.environment,p.appId,p.playerId];
@@ -18,9 +21,6 @@ export async function recordRating(db:DB,m:{id:string;environment:string;appId:s
 export async function backfillRating(db:DB){
  const rows=await db.query("select m.id,m.environment,m.app_id,m.mode,m.participants,r.scores,r.settled_ms from bg_match m join bg_result r on r.match_id=m.id where m.phase='finished' and m.environment<>'legacy' and m.mode in ('friend','random') and not exists(select 1 from bg_rating_event e where e.match_id=m.id)");
  for(const v of rows.rows)await recordRating(db,{id:v.id,environment:v.environment,appId:v.app_id,mode:v.mode,participants:v.participants},v.scores,Number(v.settled_ms));
-}
-export function weekStart(now:number){
- const hour=3600000,day=24*hour;const local=new Date(now+8*hour);return Date.UTC(local.getUTCFullYear(),local.getUTCMonth(),local.getUTCDate())-((local.getUTCDay()+6)%7)*day-8*hour;
 }
 export async function myGrowth(db:DB,p:Principal){
  const r=(await db.query(`select count(*)::int matches,count(*) filter(where outcome='win')::int wins,count(*) filter(where outcome='draw')::int draws,count(*) filter(where outcome='loss')::int losses,coalesce(sum(delta),0)::bigint points from bg_rating_event where environment=$1 and app_id=$2 and player_id=$3`,scope(p))).rows[0];
@@ -62,20 +62,27 @@ export async function getShare(db:DB,environment:string,appId:string,token:strin
  const r=(await db.query("select s.summary,s.expires_ms from bg_public_share s join bg_player p on p.id=s.owner_id and not p.disabled where s.environment=$1 and s.app_id=$2 and s.token=$3 and s.expires_ms>$4",[environment,appId,token,Date.now()])).rows[0];
  return r?{summary:r.summary,expiresMs:Number(r.expires_ms)}:null;
 }
-export type FriendSyncProvider={verifiedConditionalVersionWrite:true;publish:(subject:string,record:{appId:string;environment:string;revision:number;points:number},signal:AbortSignal)=>Promise<{revision:number;points:number;confirmed:boolean}>};
+// The authorized conditional writer must persist the binding together with
+// points/revision in battle_rating_v1 and confirm that exact value. A legacy
+// receipt without the binding cannot certify current-account read-back.
+// A same-revision/same-points legacy value may be upgraded by the authorized
+// provider to add this binding; if the provider cannot verify that atomic
+// write, return a failed receipt, not a synthetic confirmation.
+export type FriendSyncProvider={verifiedConditionalVersionWrite:true;publish:(subject:string,record:{appId:string;environment:string;revision:number;points:number;binding:string},signal:AbortSignal)=>Promise<{revision:number;points:number;binding:string;confirmed:boolean}>};
 // Only provider-confirmed, monotone data can be declared synchronized. Never download the relation graph.
 export async function friendSync(pool:Pool,p:Principal,provider?:FriendSyncProvider){
  const c=await pool.connect();try{
   await c.query('begin');await c.query('select pg_advisory_xact_lock(hashtext($1))',[JSON.stringify(['friend-sync',...scope(p)])]);
   const r=(await c.query("select count(*)::bigint revision,coalesce(sum(delta),0)::bigint points from bg_rating_event where environment=$1 and app_id=$2 and player_id=$3",scope(p))).rows[0];
   const revision=Number(r.revision),points=Number(r.points);
-  let state='unavailable',confirmed=false;
+  let state='unavailable',confirmed=false,binding:string|undefined,generation:string|undefined;
+  const period='all';
   if(provider?.verifiedConditionalVersionWrite===true&&p.environment==='wx-experience'){
    const row=(await c.query("select subject from bg_player where environment=$1 and app_id=$2 and id=$3 and kind='human' and not disabled",scope(p))).rows[0];
-   if(row)try{const control=new AbortController();const timeout=setTimeout(()=>control.abort(),4000);let ack;try{ack=await Promise.race([provider.publish(row.subject,{appId:p.appId,environment:p.environment,revision,points},control.signal),new Promise<never>((_,reject)=>control.signal.addEventListener('abort',()=>reject(Error('sync timeout')),{once:true}))]);}finally{clearTimeout(timeout);} confirmed=ack.confirmed===true&&ack.revision===revision&&ack.points===points;state=confirmed?'synced':'failed';}catch{state='failed';}
+   if(row&&typeof row.subject==='string'&&row.subject){generation=friendGeneration(p.environment,p.appId,p.playerId);binding=friendOwnerBinding(p.environment,p.appId,period,generation,row.subject);try{const control=new AbortController();const timeout=setTimeout(()=>control.abort(),4000);let ack;try{ack=await Promise.race([provider.publish(row.subject,{appId:p.appId,environment:p.environment,revision,points,binding},control.signal),new Promise<never>((_,reject)=>control.signal.addEventListener('abort',()=>reject(Error('sync timeout')),{once:true}))]);}finally{clearTimeout(timeout);} confirmed=ack.confirmed===true&&ack.revision===revision&&ack.points===points&&ack.binding===binding;state=confirmed?'synced':'failed';}catch{state='failed';}}
   }
   await c.query(`insert into bg_friend_sync(environment,app_id,player_id,revision,points,state,confirmed_ms) values($1,$2,$3,$4,$5,$6,$7)
   on conflict(environment,app_id,player_id) do update set revision=excluded.revision,points=excluded.points,state=excluded.state,confirmed_ms=excluded.confirmed_ms where bg_friend_sync.revision<=excluded.revision`,[...scope(p),revision,points,state,confirmed?Date.now():null]);
-  await c.query('commit');return {state,revision,points,isolated:true};
+  await c.query('commit');return {state,revision,points,isolated:true,...(confirmed?{appId:p.appId,environment:p.environment,ownerId:p.playerId,period,generation,binding}:{})};
  }catch(e){await c.query('rollback');throw e;}finally{c.release();}
 }

@@ -6,6 +6,7 @@ const zones=require('./zones.cjs');
 const audio=require('./audio.cjs');
 const {createAdBridge}=require('./ad-bridge.cjs');
 const {MATCH_RETRY_INTERVAL_MS,MATCH_CLIENT_RECOVERY_MS}=require('../../packages/rules/recovery.ts');
+const {WEEK_MS,weekStart}=require('../../packages/rules/weekly.ts');
 const config=__BG_CONFIG__;
 const full=config.variant==='product';
 if(full)audio.configure(config.authorizedAudio);
@@ -24,7 +25,7 @@ let noticeAccepted=!full,noticeDeferred=false;
 let identity=null,selectedTopic=full?null:'m0',selectedDifficulty='normal',playMode='random';
 let catalogTopics=[],catalogState=full?'idle':'ready',catalogNotice='';
 let waitState=null,inviteCode=null,pendingInvite=null,pendingDirect=null,confirmingExit=false,profile=null,profileDraft=null;
-let settingsRevision=0,centerData=null,historyPage=0,historyCursor=0,rankPeriod='all',rankPage=0,feedbackData=[],feedbackOffset=0,privacyOffset=0,recordPage=0,archive=false,pendingShare=null,sharePreview=null,shareToken=null,shareState='idle',friendData=null,privacyData=null;
+let settingsRevision=0,centerData=null,historyPage=0,historyCursor=0,rankPeriod='all',rankPage=0,feedbackOffset=0,privacyOffset=0,recordPage=0,archive=false,pendingShare=null,sharePreview=null,shareToken=null,shareState='idle',friendData=null,privacyData=null;
 // Pending sensitive submissions are kept only for this runtime and this authenticated player.
 // A refresh itself never resubmits and old attempts cannot cross an account change.
 let privacyOwner=null;const pendingPrivacy=new Map(),privacyNotices=new Map();
@@ -94,22 +95,38 @@ function absentReceipt(attempt){
 function stopRecovery(){if(recoveryTimer!==null)clearTimeout(recoveryTimer);recoveryTimer=null;}
 function connected(r){return !!r?.connection?.isOpen&&!r.reconnection.isReconnecting;}
 function selectClock(){
- // Official WeChat MINI-GAME Performance.now returns microseconds.
- // Standard Performance.now and Date.now return milliseconds. Fix the source
- // once, and never mix origins or units within a clock exchange.
+ // The native WeChat MINI-GAME Performance.now contract is microseconds.
+ // Actual Mac DevTools reports platform "devtools" and returns milliseconds
+ // (measured against both Date.now and standard Performance.now). Prefer the
+ // standard millisecond clock in that runtime; its native fallback is also
+ // milliseconds. Preserve the official native microsecond branch elsewhere.
+ // Select the source and units once; never mix clock origins during a sample.
+ let platform;
+ try{platform=wx.getDeviceInfo?.()?.platform;}catch{}
+ if(typeof platform!=='string'||!platform){
+  try{platform=wx.getSystemInfoSync?.()?.platform;}catch{}
+ }
+ const simulator=platform==='devtools';
+ const standard=globalThis.performance;
+ function standardClock(){
+  try{
+   if(typeof standard?.now==='function'){
+    const now=()=>standard.now();
+    if(Number.isFinite(now()))return now;
+   }
+  }catch{}
+  return null;
+ }
+ if(simulator){const now=standardClock();if(now)return now;}
  try{
   const native=typeof wx.getPerformance==='function'?wx.getPerformance():null;
   if(typeof native?.now==='function'){
-   const now=()=>native.now()/1000;
+   const divisor=simulator?1:1000;
+   const now=()=>native.now()/divisor;
    if(Number.isFinite(now()))return now;
   }
  }catch{} // Older runtime with no native performance implementation.
- const standard=globalThis.performance;
- if(typeof standard?.now==='function'){
-  const now=()=>standard.now();
-  if(Number.isFinite(now()))return now;
- }
- return ()=>Date.now();
+ return standardClock()??(()=>Date.now());
 }
 const monotonic=selectClock();
 function resetClock(){clockSample=null;clockPending=null;}
@@ -243,42 +260,46 @@ function drawProfile(){
 }
 const modeLabel=mode=>({bot:'电脑练习',friend:'好友对战',random:'真人匹配'}[mode]||'对战');
 const outcomeLabel=o=>({win:'获胜',draw:'平局',loss:'惜败'}[o]||'中止');
-function centerBack(){button('back-center','返回个人中心',606,()=>void openCenter(),busy);}
+function centerBack(){button('back-center','返回个人中心',606,()=>void openCenter(),busy&&!listReadPending());}
 function detailLine(y=581){if(detail)textBlock(detail,20,y,13,'#e9c881',2);}
 function drawCenter(){
  if(phase==='center'){
-  const g=centerData;
+  const state=listModel('center','growth'),g=state.value;
+  listReadNotice(state,'个人数据',101);
   if(g){text(g.tier+' · '+g.points+' 竞技积分',20,129,24);text('真人 '+g.matches+' 局 · 胜率 '+Math.round(g.winRate*100)+'% · 练习 '+g.practice+' 局',20,164,14,'#a8bfd7');}
-  else text('个人中心',20,130,22);
+  else text('个人中心',20,134,22);
   button('matches','历史战绩',195,()=>void openHistory(0),busy);
   button('rank','排行榜',251,()=>void openRanking('all'),busy);
   button('audio','音乐 / 音效设置',307,()=>void openSettings(),busy);
   button('feedback-center','反馈与处理进度',363,()=>void openFeedback(),busy);
   button('privacy-center','隐私与账号',419,()=>void openPrivacy(),busy);
-  button('home','返回大厅',606,()=>void exit(),busy);detailLine();return;
+  button('center-refresh','刷新个人数据',475,()=>void openCenter(),busy);
+  button('home','返回大厅',606,()=>void exit(),busy&&!listReadPending());detailLine();return;
  }
  if(phase==='history-list'){
   text('历史战绩 · 真人与练习分开标明',20,120,17);
-  const entries=centerData?.entries??[];
-  const chunk=entries.slice(historyCursor,historyCursor+5);
-  if(!chunk.length)text('还没有已结束的对局',20,160,16,'#a8bfd7');
+  const state=listModel('history-list',historyPage),data=state.value,entries=data?.entries??[],chunk=entries.slice(historyCursor,historyCursor+5);
+  listReadNotice(state,'战绩',138);
+  if(state.status==='ready'&&!entries.length)text(historyPage?'本页没有已结束的对局':'还没有已结束的对局',20,160,16,'#a8bfd7');
   chunk.forEach((x,i)=>button('history-row-'+i,modeLabel(x.mode)+' · '+(x.phase==='finished'?outcomeLabel(x.outcome)+' '+x.mine+':'+x.opponent:'中止'),148+i*56,()=>void openArchive(x.id),busy));
   button('history-prev','上一页',440,()=>{if(historyCursor>0){historyCursor-=5;paint();}else void openHistory(Math.max(0,historyPage-10),5);},busy||(!historyCursor&&!historyPage));
-  button('history-next','下一页',496,()=>{if(entries.length>historyCursor+5){historyCursor+=5;paint();}else void openHistory(historyPage+10);},busy||(!centerData?.hasMore&&entries.length<=historyCursor+5));centerBack();detailLine();return;
+  strip([{id:'history-refresh',label:'刷新战绩',action:()=>void openHistory(historyPage,historyCursor),disabled:busy},
+   {id:'history-next',label:'下一页',action:()=>{if(entries.length>historyCursor+5){historyCursor+=5;paint();}else void openHistory(historyPage+10);},disabled:busy||(!data?.hasMore&&entries.length<=historyCursor+5)}],496);centerBack();detailLine();return;
  }
  if(phase==='ranking'){
   text('排行 · 当前仅隔离测试记录',20,113,16,'#a8bfd7');
-  button('rank-all','全服 / 周榜：'+(rankPeriod==='all'?'全服':'本周')+' · 切换',125,()=>void openRanking(rankPeriod==='all'?'week':'all'),busy);
+  button('rank-all','全服 / 周榜：'+(rankPeriod==='all'?'全服':'本周')+' · 切换',125,()=>void openRanking(rankPeriod==='all'?'week':'all'),busy&&!listReadPending());
   button('rank-friend','好友榜（微信开放数据域）',181,()=>void openFriends(),busy);
-  if(centerData?.self)text('我的排名 '+centerData.self.rank+' · '+centerData.self.points+' 积分',20,254,16);
-  else text('我还没有真人竞技成绩',20,254,16,'#a8bfd7');
-  const rows=centerData?.entries??[];
-  if(!rows.length)text('暂无排名',20,287,16,'#a8bfd7');
+  const state=listModel('ranking',rankPeriod),data=state.value,rows=data?.entries??[];
+  listReadNotice(state,'排行',240);
+  if(data?.self)text('我的排名 '+data.self.rank+' · '+data.self.points+' 积分',20,260,16);
+  else if(state.status==='ready')text('我还没有真人竞技成绩',20,260,16,'#a8bfd7');
+  if(state.status==='ready'&&!rows.length)text('暂无排名',20,287,16,'#a8bfd7');
   rows.slice(rankPage,rankPage+6).forEach((x,i)=>text(x.rank+'. '+(x.self?'我 · ':'')+String(x.display_name||'玩家').slice(0,10)+'   '+x.points,20,290+i*28,15));
-  button('rank-more',rankPage?'查看前列 / 继续':'查看更多',482,()=>{rankPage=rankPage+6<rows.length?rankPage+6:0;paint();},rows.length<=6);centerBack();detailLine();return;
+  strip([{id:'rank-refresh',label:'刷新榜单',action:()=>void openRanking(rankPeriod,rankPage),disabled:busy},{id:'rank-more',label:rankPage?'查看前列 / 继续':'查看更多',action:()=>{rankPage=rankPage+6<rows.length?rankPage+6:0;paint();},disabled:busy||rows.length<=6}],482);centerBack();detailLine();return;
  }
  if(phase==='friends'){
-  text('微信好友榜',20,117,22);
+  text('微信好友榜 · 总积分',20,117,22);
   textBlock(busy?'正在核验本应用好友榜权限与同步…':friendData?.state==='synced'?'服务器已确认本次成绩同步；仍须在授权开放域核对好友榜。':friendData?.state==='failed'?'成绩同步失败，不展示不可靠好友榜。':'尚未取得真实微信好友榜同步与读取资格。',20,163,15,'#a8bfd7',4);
   if(friendData?.state==='synced'&&friendCanvas)try{ctx.drawImage(friendCanvas,20,layoutY(260),width-40,220*layoutScale);}catch{closeFriendView();friendContextFailed=true;}
   if(friendContextFailed)text('授权开放域读取不可用，请重新核验',20,255,14,'#e9c881');else if(!friendCanvas)text('好友关系不会发送到游戏服务器',20,255,14,'#a8bfd7');
@@ -295,9 +316,11 @@ function drawCenter(){
  if(phase==='feedback-list'){
   text('反馈与处理进度',20,119,22);
   button('new-feedback','提交意见',140,()=>void sendFeedback('feedback'),busy);
-  if(!feedbackData.length)text(busy?'正在读取反馈…':'本页没有反馈记录',20,222,16,'#a8bfd7');
-  feedbackData.slice(0,4).forEach((v,i)=>button('feedback-'+i,(v.status==='open'?'待处理':'已处理')+' · '+String(v.text).slice(0,12),213+i*56,()=>void openFeedbackDetail(v.id),busy));
-  strip([{id:'feedback-prev',label:'上一页',action:()=>void openFeedback(Math.max(0,feedbackOffset-4)),disabled:busy||feedbackOffset===0},{id:'feedback-refresh',label:'刷新',action:()=>void openFeedback(feedbackOffset),disabled:busy},{id:'feedback-next',label:'下一页',action:()=>void openFeedback(feedbackOffset+4),disabled:busy||feedbackData.length<=4}],460);centerBack();const notice=feedbackNotice('feedback')||detail;if(notice)textBlock(notice,20,581,13,'#e9c881',2);return;
+  const state=listModel('feedback-list',feedbackOffset),rows=state.value??[];
+  listReadNotice(state,'反馈',202);
+  if(state.status==='ready'&&!rows.length)text('本页没有反馈记录',20,222,16,'#a8bfd7');
+  rows.slice(0,4).forEach((v,i)=>button('feedback-'+i,(v.status==='open'?'待处理':'已处理')+' · '+String(v.text).slice(0,12),213+i*56,()=>void openFeedbackDetail(v.id),busy));
+  strip([{id:'feedback-prev',label:'上一页',action:()=>void openFeedback(Math.max(0,feedbackOffset-4)),disabled:busy||feedbackOffset===0},{id:'feedback-refresh',label:'刷新',action:()=>void openFeedback(feedbackOffset),disabled:busy},{id:'feedback-next',label:'下一页',action:()=>void openFeedback(feedbackOffset+4),disabled:busy||rows.length<=4}],460);centerBack();const notice=feedbackNotice('feedback')||detail;if(notice)textBlock(notice,20,581,13,'#e9c881',2);return;
  }
  if(phase==='feedback-detail'){
   text('反馈详情',20,125,22);
@@ -334,7 +357,7 @@ function drawCenter(){
  }
 
 }
-let friendCanvas=null,friendContext=null,friendContextFailed=false,adAvailable=false,adChecked=null,adAttempted=null,appHidden=false;
+let friendCanvas=null,friendContext=null,friendDomain=null,friendContextFailed=false,adAvailable=false,adChecked=null,adAttempted=null,appHidden=false;
 const ads=createAdBridge({api,mode:config.mode,appId:()=>identity?.appId??config.appid,allowSimulation:config.mode==='local-test'&&config.syntheticAdTest===true,scene:()=>!appHidden&&phase==='game'&&current?.phase==='finished'&&!archive&&!current.myRematchReady&&!current.rematchDispatched?current.matchId:null,
  makeNative:(unit,simulation)=>{if(simulation){return config.mode==='local-test'&&config.syntheticAdTest===true&&typeof wx.__battleSyntheticAd==='function'?wx.__battleSyntheticAd(unit):null;}if(config.mode!=='wx-experience'||typeof wx.createInterstitialAd!=='function')return null;try{return wx.createInterstitialAd({adUnitId:unit});}catch{return null;}},
  onChange:()=>paint()});
@@ -342,17 +365,97 @@ function checkAds(x){if(!x||adChecked===x.matchId)return;adChecked=x.matchId;adA
  api('/ads/config?matchId='+encodeURIComponent(x.matchId)).then(v=>{if(adChecked===x.matchId&&current?.matchId===x.matchId&&phase==='game'){adAvailable=v.available===true&&((v.simulation===false&&config.mode==='wx-experience'&&typeof wx.createInterstitialAd==='function')||(v.simulation===true&&config.mode==='local-test'&&config.syntheticAdTest===true&&typeof wx.__battleSyntheticAd==='function'));paint();}}).catch(()=>{});
 }
 
+// A list read is not a list value. Keep confirmed snapshots in memory only,
+// keyed by the authenticated owner AND the exact page/period, never treat a
+// missing/failed/malformed read as an empty successful server result.
+let listView=null,activeListRead=null;
+const listCache=new Map(),LIST_CACHE_MAX=32;
+const listOwner=()=>identity?JSON.stringify([identity.environment,identity.appId,identity.playerId]):null;
+const cacheKey=(owner,kind,filter)=>JSON.stringify([owner,kind,filter]);
+function listReadPending(){return !!activeListRead&&activeListRead.run===nonce;}
+function resetListOwner(){listCache.clear();if(listView){listView.value=null;listView.owner=null;}}
+function listModel(kind,filter){
+ const v=listView;
+ if(!v||v.kind!==kind||v.filter!==filter)return {status:'error',value:null};
+ if(!v.owner||v.owner!==listOwner())return {status:v.status==='loading'?'loading':'error',value:null};
+ return v;
+}
+function hasOldRecords(v){return v.kind==='center'?!!v.value:v.kind==='ranking'?!!v.value&&(v.value.entries.length>0||v.value.self!==null):v.kind==='history-list'?!!v.value&&v.value.entries.length>0:Array.isArray(v.value)&&v.value.length>0;}
+function listReadNotice(v,label,y){
+ if(v.status==='ready')return;
+ const old=hasOldRecords(v),message=v.status==='loading'?(old?'正在刷新 · 下方为上次记录':'正在读取'+label+'…'):(old?label+'更新失败 · 下方为上次记录':label+'读取失败，请刷新');
+ text(message,20,y,13,v.status==='error'?'#e9c881':'#a8bfd7');
+}
+const natural=v=>Number.isSafeInteger(v)&&v>=0;
+const validId=v=>typeof v==='string'&&v.length>0;
+const validRank=v=>!!v&&natural(v.rank)&&v.rank>=1&&natural(v.points)&&natural(v.matches)&&natural(v.wins)&&v.wins<=v.matches;
+function validListResult(kind,filter,v){
+ if(kind==='center')return !!v&&validId(v.tier)&&natural(v.points)&&natural(v.matches)&&natural(v.practice)&&typeof v.winRate==='number'&&Number.isFinite(v.winRate)&&v.winRate>=0&&v.winRate<=1;
+ if(kind==='ranking')return !!v&&v.period===filter&&natural(v.startMs)&&natural(v.endMs)&&v.endMs>=v.startMs&&(filter==='week'?v.startMs===weekStart(v.endMs):v.startMs===0)&&Array.isArray(v.entries)&&v.entries.length<=20&&v.entries.every(r=>validRank(r)&&typeof r.self==='boolean'&&typeof r.display_name==='string')&&(v.self===null||validRank(v.self))&&!(v.self&&v.entries.length===0)&&v.entries.filter(r=>r.self).length<=1&&v.entries.filter(r=>r.self).every(r=>v.self&&v.self.rank===r.rank&&v.self.points===r.points);
+ if(kind==='history-list')return !!v&&v.offset===filter&&typeof v.hasMore==='boolean'&&Array.isArray(v.entries)&&v.entries.length<=10&&(!v.hasMore||v.entries.length===10)&&new Set(v.entries.map(x=>x?.id)).size===v.entries.length&&v.entries.every(x=>x&&validId(x.id)&&['bot','random','friend'].includes(x.mode)&&(x.phase==='aborted'||(x.phase==='finished'&&natural(x.mine)&&natural(x.opponent)&&['win','draw','loss'].includes(x.outcome))));
+ if(kind==='feedback-list')return Array.isArray(v)&&v.length<=5&&new Set(v.map(x=>x?.id)).size===v.length&&v.every(x=>x&&validId(x.id)&&typeof x.text==='string'&&['open','resolved','dismissed'].includes(x.status));
+ return false;
+}
+function bindListRead(s){s.owner=listOwner();s.value=s.owner?(listCache.get(cacheKey(s.owner,s.kind,s.filter))??null):null;}
+async function readList(kind,filter,path,onSuccess){
+ if(!config.endpoint||(busy&&!listReadPending()))return;
+ const run=++nonce,s={run,kind,filter,owner:null,value:null,status:'loading'};
+ activeListRead=listView=s;bindListRead(s);busy=true;phase=kind;detail='';paint();
+ const current=()=>run===nonce&&activeListRead===s&&listView===s&&phase===kind;
+ try{
+  if(!identity){await platformLogin(run);if(!current())return;bindListRead(s);paint();}
+  let sentAt=monotonic(),v;try{v=await api(path);}catch(e){
+   if(e.status!==401||!current())throw e;
+   // Authentication is uncertain. Do not retain a previous account's visible
+   // snapshots while asking the platform to establish the current identity.
+   resetListOwner();paint();await platformLogin(run);if(!current())return;bindListRead(s);paint();sentAt=monotonic();v=await api(path);
+  }
+  if(!current()||s.owner!==listOwner())return;
+  if(!validListResult(kind,filter,v))throw Error('INVALID_LIST_RESPONSE');
+  if(kind==='ranking'&&filter==='week'){
+   // endMs is the server's snapshot cutoff (not the device wall clock).
+   // The request's elapsed duration gives a conservative bound: a Sunday
+   // snapshot delayed across the boundary cannot be promoted to current.
+   const receivedAt=monotonic(),expiresAt=sentAt+v.startMs+WEEK_MS-v.endMs;
+   if(!Number.isFinite(sentAt)||!Number.isFinite(receivedAt)||receivedAt<sentAt||receivedAt>=expiresAt||s.value?.startMs>v.startMs)throw Error('RANKING_PERIOD_CHANGED');
+   s.weekSample={sentAt,expiresAt};
+  }
+  s.value=v;s.status='ready';const key=cacheKey(s.owner,kind,filter);listCache.delete(key);listCache.set(key,v);
+  if(listCache.size>LIST_CACHE_MAX)listCache.delete(listCache.keys().next().value);
+  onSuccess?.(v);
+ }catch(e){if(current()){
+  // Authentication or explicit access denial invalidates permission to
+  // show cached personal records; preserve stale data only on other failures.
+  if(e.status===401||e.status===403){resetListOwner();s.owner=listOwner();}
+  s.status='error';detail=e.message==='RANKING_PERIOD_CHANGED'?'尚未确认本周榜单，请刷新':readableError(e);
+ }}finally{if(current()){activeListRead=null;busy=false;paint();}}
+}
 async function centerLoad(name,operation){if(busy||!config.endpoint)return;const run=++nonce;busy=true;phase=name;detail='';paint();try{if(!identity)await platformLogin(run);let v;try{v=await operation();}catch(e){if(e.status!==401||run!==nonce)throw e;await platformLogin(run);v=await operation();}if(run===nonce)return v;}catch(e){if(run===nonce){detail=readableError(e);paint();}}finally{if(run===nonce){busy=false;paint();}}}
-async function openCenter(){archive=false;current=null;centerData=null;const g=await centerLoad('center',()=>api('/me/growth'));if(g&&phase==='center'){centerData=g;paint();}}
-async function openHistory(offset,cursor=0){historyPage=offset;historyCursor=cursor;centerData=null;const v=await centerLoad('history-list',()=>api('/me/matches?offset='+offset));if(v&&phase==='history-list'){centerData=v;paint();}}
+async function openCenter(){if(busy&&!listReadPending())return;archive=false;current=null;centerData=null;await readList('center','growth','/me/growth');}
+async function openHistory(offset,cursor=0){if(busy&&!listReadPending())return;historyPage=offset;historyCursor=cursor;centerData=null;await readList('history-list',offset,'/me/matches?offset='+offset,v=>{historyCursor=Math.min(historyCursor,Math.max(0,Math.floor((v.entries.length-1)/5)*5));});}
 async function openArchive(id){const v=await centerLoad('history-list',()=>api('/me/matches/'+id));if(v&&phase==='history-list'){archive=true;current=v;phase='game';historyIndex=null;paint();}}
-async function openRanking(period){rankPeriod=period;rankPage=0;centerData=null;const v=await centerLoad('ranking',()=>api('/rankings?period='+period));if(v&&phase==='ranking'){centerData=v;paint();}}
+async function openRanking(period,page=0){if(busy&&!listReadPending())return;rankPeriod=period;rankPage=page;centerData=null;await readList('ranking',period,'/rankings?period='+period,v=>{rankPage=Math.min(rankPage,Math.max(0,Math.floor((v.entries.length-1)/6)*6));});}
 function closeFriendView(){const open=friendContext;friendContext=null;friendCanvas=null;try{open?.postMessage({type:'hide-ranking'});}catch{}}
-async function openFriends(){if(busy)return;closeFriendView();friendData=null;friendContextFailed=false;const v=await centerLoad('friends',()=>api('/me/friends/sync',{}));if(v&&phase==='friends'&&!appHidden){friendData=v;if(v.state==='synced'&&config.mode==='wx-experience'){try{const open=wx.getOpenDataContext();friendContext=open;friendCanvas=open.canvas;friendCanvas.width=width-40;friendCanvas.height=220;open.postMessage({type:'show-confirmed-ranking',revision:v.revision,points:v.points,key:'battle_rating_v1'});}catch{closeFriendView();friendContextFailed=true;}}paint();}}
+function resetFriendOwner(){closeFriendView();try{friendDomain?.postMessage({type:'reset-ranking'});}catch{}friendDomain=null;friendData=null;}
+async function openFriends(){
+ if(busy)return;closeFriendView();friendData=null;friendContextFailed=false;
+ const v=await centerLoad('friends',()=>api('/me/friends/sync',{}));
+ if(v&&phase==='friends'&&!appHidden){
+  friendData=v;
+  if(v.state==='synced'&&config.mode==='wx-experience'){
+   const valid=v.ownerId===identity?.playerId&&v.appId===identity?.appId&&v.environment===identity?.environment&&v.period==='all'&&Number.isSafeInteger(v.revision)&&v.revision>=0&&Number.isSafeInteger(v.points)&&v.points>=0&&typeof v.generation==='string'&&/^[0-9a-f]{64}$/.test(v.generation)&&typeof v.binding==='string'&&/^[0-9a-f]{64}$/.test(v.binding);
+   if(!valid){friendData={state:'failed'};friendContextFailed=true;}
+   else try{const open=wx.getOpenDataContext();friendDomain=friendContext=open;friendCanvas=open.canvas;friendCanvas.width=width-40;friendCanvas.height=220;
+    open.postMessage({type:'show-confirmed-ranking',key:'battle_rating_v1',revision:v.revision,points:v.points,appId:v.appId,environment:v.environment,period:v.period,generation:v.generation,binding:v.binding});
+   }catch{closeFriendView();friendContextFailed=true;}
+  }
+  paint();
+ }
+}
 
 async function openSettings(){const v=await centerLoad('settings',()=>api('/me/settings'));if(v&&phase==='settings'){settingsRevision=v.revision;audio.apply(v);paint();}}
 async function changeSetting(key){if(busy||phase!=='settings')return;const prior=audio.state(),next={music:prior.music,effects:prior.effects};next[key]=!next[key];const run=nonce;busy=true;paint();try{const v=await api('/me/settings',{...next,revision:settingsRevision});if(run===nonce){settingsRevision=v.revision;audio.apply(v);detail='设置已保存';}}catch(e){if(run===nonce){detail='设置未确认，请重新读取';const v=await api('/me/settings').catch(()=>null);if(run===nonce&&v){settingsRevision=v.revision;audio.apply(v);}}}finally{if(run===nonce){busy=false;paint();}}}
-async function openFeedback(offset=0){if(busy)return;feedbackOffset=offset;feedbackData=[];centerData=null;const v=await centerLoad('feedback-list',()=>api('/me/feedback?offset='+offset+'&limit=5'));if(Array.isArray(v)&&phase==='feedback-list'){feedbackData=v;paint();}}
+async function openFeedback(offset=0){if(busy&&!listReadPending())return;feedbackOffset=offset;centerData=null;await readList('feedback-list',offset,'/me/feedback?offset='+offset+'&limit=5');}
 async function openFeedbackDetail(id){if(busy)return;centerData=null;recordPage=0;const v=await centerLoad('feedback-detail',()=>api('/me/feedback/'+encodeURIComponent(id)));if(v&&phase==='feedback-detail'){centerData=v;paint();}}
 async function sendFeedback(kind,target={}){
  if(busy||!identity||!visibleFeedback(kind,target))return;
@@ -607,11 +710,14 @@ async function platformLogin(run){
  }else{const code=await loginCode();auth=await postJson(config.endpoint,'/auth/wechat',{code});}
  if(run!==nonce)throw Error('Operation cancelled');
  if(!auth?.token||!auth?.playerId||auth.environment!==config.mode||(full&&config.mode==='wx-experience'&&auth.appId!==config.appid))throw Error('身份返回不符');
- if(full)bindPrivacyOwner(auth.playerId);identity=auth;playerId=auth.playerId;sdk=new Client(config.endpoint,{fetchFn:wxFetch});sdk.auth.token=auth.token;if(full){const v=await api('/me/settings').catch(()=>null);if(run!==nonce)throw Error('Operation cancelled');if(v){settingsRevision=v.revision;audio.apply(v);}}return auth;
+ if(full){if(identity?.playerId!==auth.playerId||identity?.appId!==auth.appId||identity?.environment!==auth.environment){resetFriendOwner();resetListOwner();}bindPrivacyOwner(auth.playerId);}identity=auth;playerId=auth.playerId;sdk=new Client(config.endpoint,{fetchFn:wxFetch});sdk.auth.token=auth.token;if(full){const v=await api('/me/settings').catch(()=>null);if(run!==nonce)throw Error('Operation cancelled');if(v){settingsRevision=v.revision;audio.apply(v);}}return auth;
 }
 async function api(path,body,token=identity?.token){
  const response=await wxFetch(config.endpoint+path,{method:body===undefined?'GET':'POST',headers:{authorization:'Bearer '+token,...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
- const value=await response.json();if(!response.ok){const err=Error(value?.error||'REQUEST_FAILED');err.status=response.status;throw err;}return value;
+ // Preserve a non-success HTTP status even when an intermediary sends an
+ // HTML/plain error body; an explicit denial must still invalidate the cache.
+ let value;try{value=await response.json();}catch(e){if(response.ok)throw e;value=null;}
+ if(!response.ok){const err=Error(value?.error||'REQUEST_FAILED');err.status=response.status;throw err;}return value;
 }
 const readableError=e=>({INVALID_TOPIC:'该专题暂无可用内容',QUALIFICATION_UNKNOWN:'当前不具备游玩资格',ALREADY_PLAYING:'已在对局中，请退出后重试',INVITE_EXPIRED:'好友邀请已过期',INVITE_FULL:'好友房已满或是自己的邀请',INVALID_INVITE:'邀请码格式不正确',INVITE_RATE_LIMIT:'尝试次数过多，请稍后',INVITE_UNAVAILABLE:'好友邀请已不可用',PROFILE_CHANGED:'资料已变更，请重新打开',PLAY_UNAVAILABLE:'暂无法创建对局'}[e?.message]||'登录或联机失败，请重试');
 async function getCatalog(run){
@@ -684,7 +790,7 @@ async function openProfile(){
  try{await platformLogin(run);const p=await api('/me/profile');if(run!==nonce)return;profile=p;profileDraft={displayName:p.displayName,avatar:p.avatar};busy=false;paint();}catch(e){if(run===nonce){phase='error';busy=false;detail=readableError(e);paint();}}
 }
 async function editProfileName(){const v=await promptText('修改昵称',profileDraft?.displayName||'','输入昵称，最多20字');if(v!==null&&phase==='profile'){if(!v||Array.from(v).length>20){detail='昵称需为1至20字';paint();return;}profileDraft.displayName=v;paint();}}
-async function logout(){if(busy)return;busy=true;paint();try{if(identity)await api('/auth/logout',{});identity=null;playerId=null;sdk=null;bindPrivacyOwner(null);profile=null;profileDraft=null;catalogState='idle';catalogTopics=[];selectedTopic=null;catalogNotice='';phase='lobby';detail='已退出登录';}catch{detail='退出登录失败，请重试';}finally{busy=false;paint();}}
+async function logout(){if(busy)return;busy=true;paint();try{if(identity)await api('/auth/logout',{});resetFriendOwner();resetListOwner();listView=null;activeListRead=null;identity=null;playerId=null;sdk=null;bindPrivacyOwner(null);profile=null;profileDraft=null;catalogState='idle';catalogTopics=[];selectedTopic=null;catalogNotice='';phase='lobby';detail='已退出登录';}catch{detail='退出登录失败，请重试';}finally{busy=false;paint();}}
 async function saveProfile(){if(!profile||!profileDraft||busy)return;const run=nonce;busy=true;detail='';paint();try{const updated=await api('/me/profile',{...profileDraft,revision:profile.revision});if(run!==nonce)return;profile=updated;profileDraft={displayName:updated.displayName,avatar:updated.avatar};detail='资料已保存';}catch(e){detail=readableError(e);}finally{if(run===nonce){busy=false;paint();}}}
 async function join(){
  if(busy||!config.endpoint)return;const run=++nonce;current=null;historyIndex=null;resetAnswerState();feedback=null;resetClock();busy=true;phase='connecting';detail='';paint();
@@ -714,14 +820,32 @@ async function join(){
  }catch{if(run===nonce){phase='error';busy=false;detail='登录或联机失败';paint()}}
 }
 async function exit(){
- if(full)ads.cancel();adAvailable=false;adChecked=null;adAttempted=null;nonce++;archive=false;centerData=null;shareToken=null;sharePreview=null;shareState='idle';stopRecovery();const oldRoom=room,oldQueue=queue,direct=pendingDirect;pendingDirect=null;room=null;queue=null;current=null;waitState=null;inviteCode=null;confirmingExit=false;historyIndex=null;resetAnswerState();feedback=null;resetClock();busy=full&&(!!oldRoom||!!oldQueue||!!direct);if(full)catalogState=config.endpoint?'loading':'idle';phase='lobby';detail='';paint();
+ if(full)ads.cancel();adAvailable=false;adChecked=null;adAttempted=null;nonce++;listView=null;activeListRead=null;archive=false;centerData=null;shareToken=null;sharePreview=null;shareState='idle';stopRecovery();const oldRoom=room,oldQueue=queue,direct=pendingDirect;pendingDirect=null;room=null;queue=null;current=null;waitState=null;inviteCode=null;confirmingExit=false;historyIndex=null;resetAnswerState();feedback=null;resetClock();busy=full&&(!!oldRoom||!!oldQueue||!!direct);if(full)catalogState=config.endpoint?'loading':'idle';phase='lobby';detail='';paint();
  if(full){const tasks=[];if(oldRoom)tasks.push(oldRoom.leave().catch(()=>{}));if(oldQueue)tasks.push(oldQueue.leave().catch(()=>{}));if(direct)tasks.push(api('/play/cancel',{intentId:direct.intentId},direct.token).catch(()=>{}));const run=nonce;await Promise.race([Promise.all(tasks),new Promise(resolve=>setTimeout(resolve,1800))]);if(run===nonce){busy=false;paint();void refreshCatalog();}}
  else{if(oldRoom)void oldRoom.leave().catch(()=>{});if(oldQueue)void oldQueue.leave().catch(()=>{});}
 }
 wx.onTouchEnd(e=>{const p=e.changedTouches?.[0];if(p){if(full&&noticeAccepted)audio.start();zones.dispatch(p.clientX,p.clientY)}});
 wx.onHide(()=>{appHidden=true;if(full){audio.hide();ads.cancel();closeFriendView();}if(room&&current?.phase!=='finished'&&current?.phase!=='aborted'){phase='reconnecting';busy=true;resetClock();paint();}});
-wx.onShow(o=>{appHidden=false;if(full){audio.show();captureInvite(o);if(phase==='lobby'||phase==='error'){paint();if(identity)void refreshCatalog();}else if(phase==='friends'&&!busy)void openFriends();}if(connected(room)&&(phase==='reconnecting'||phase==='game')){resetClock();requestClock();room.send('view');}});
+wx.onShow(o=>{
+ const resumed=appHidden;appHidden=false;
+ if(full){audio.show();captureInvite(o);if(phase==='lobby'||phase==='error'){paint();if(identity)void refreshCatalog();}else if(phase==='friends'&&!busy)void openFriends();
+  // An actual hide/show invalidates an in-flight weekly request too. A
+  // fresh server query replaces its run; duplicate onShow without an
+  // intervening hide does not start another. Cached rows are labelled old
+  // synchronously by readList before the network call.
+  else if(resumed&&phase==='ranking'&&rankPeriod==='week')void openRanking('week',rankPage);
+ }
+ if(connected(room)&&(phase==='reconnecting'||phase==='game')){resetClock();requestClock();room.send('view');}
+});
 setInterval(()=>{
+ // Also handle a player who stays on the ranking page at midnight. No
+ // periodic network polling: revalidate once when a known server week may
+ // have ended. On failure keep the previous status visibly old and allow
+ // explicit retry; on success the next boundary is anchored anew.
+ if(full&&!appHidden&&phase==='ranking'&&rankPeriod==='week'&&!busy){
+  const state=listModel('ranking','week'),sample=state.weekSample,now=monotonic();
+  if(state.status==='ready'&&sample&&(!Number.isFinite(now)||now<sample.sentAt||now>=sample.expiresAt))void openRanking('week',rankPage);
+ }
  if(full&&!appHidden&&phase==='friends'&&friendCanvas&&!busy)paint();
  if(room&&phase==='game'&&current?.phase==='open'){
   const now=monotonic();if(!clockSample||now<clockSample.receivedAt||now-clockSample.receivedAt>=3500)requestClock();

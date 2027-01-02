@@ -9,6 +9,7 @@
 | Colyseus | core 0.18.33、ws-transport 0.18.7、SDK 0.18.11、Schema 5.0.53 | 实际 QueueRoom/Match Room、匹配、保留座位、重连、HTTP/二进制 WS | MIT |
 | Drizzle ORM / pg | 0.45.4 / 8.23.1 | PG 连接、事务和基础 ORM 接入；持久层使用参数化 SQL 明确锁和事务 | Apache-2.0 / MIT |
 | Express / Zod | 5.3.0 / 4.6.7 | HTTP 路由及输入校验 | MIT |
+| [@noble/hashes](https://github.com/paulmillr/noble-hashes) | 2.5.1（原锁定传递依赖，现直接锁定） | 仅开放数据域本人归属摘要及服务端对应摘要；不向主域输出好友资料，不依赖真机 WebCrypto | MIT |
 | whatwg-url-without-unicode | 8.0.0-3 | 原生微信运行环境缺少 URL/URLSearchParams 时使用纯 JS 实现；不伪造微信接口 | MIT |
 
 npm 完整解析版本与完整性由 `package-lock.json` 固定。原生游戏构建按 esbuild 实际输入生成 `dist/minigame/THIRD_PARTY_NOTICES.txt`，逐一包含 SDK、Schema 及所有打包进客户端的 npm 依赖的许可原文，而不仅是顶层声明；新增依赖缺许可文件时构建失败。服务端 npm 依赖安装目录保留其原始许可文件。若后续单独打包服务端，必须同样生成该工件对应的许可清单。

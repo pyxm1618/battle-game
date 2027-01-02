@@ -18,8 +18,10 @@ if(syntheticAdTest&&(mode!=='local-test'||variant!=='product'))throw Error('Synt
 const config={mode,variant,appid,endpoint,syntheticAdTest,authorizedAudio:authorizedAudio(process.env.BG_AUTHORIZED_AUDIO_MANIFEST,variant),...(mode==='local-test'?{fixtureKey}:{})};
 await mkdir('dist/minigame',{recursive:true});
 const bundled=await build({metafile:true,entryPoints:['apps/minigame/game.js'],outfile:'dist/minigame/game.js',platform:'browser',format:'iife',bundle:true,target:['es2020'],legalComments:'eof',define:{__BG_CONFIG__:JSON.stringify(config)},logLevel:'info'});
+await mkdir('dist/minigame/open-data',{recursive:true});
+const openBundled=await build({metafile:true,entryPoints:['apps/minigame/open-data/index.js'],outfile:'dist/minigame/open-data/index.js',platform:'browser',format:'iife',bundle:true,target:['es2020'],legalComments:'eof',logLevel:'info'});
 // Preserve the upstream adapted-code notice and each actually bundled npm package's license.
-const packageRoots=new Set(Object.keys(bundled.metafile.inputs).flatMap(p=>{
+const packageRoots=new Set([...Object.keys(bundled.metafile.inputs),...Object.keys(openBundled.metafile.inputs)].flatMap(p=>{
  const hit=p.match(/(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)/);return hit?['node_modules/'+hit[1]]:[];
 }));
 const notices=['Battle Game M0 — third-party license notices','Adapted Canvas touch zone: xuliang2024/shici-challenge @ 6e185f98c124d30a15b762514a9178088e35c317',await readFile('LICENSE-shici-MIT.txt','utf8')];
@@ -31,7 +33,6 @@ for(const root of [...packageRoots].sort()){
  for(const name of names)notices.push(await readFile(root+'/'+name,'utf8'));
 }
 await writeFile('dist/minigame/THIRD_PARTY_NOTICES.txt',notices.join('\n'));
-await mkdir('dist/minigame/open-data',{recursive:true});await copyFile('apps/minigame/open-data/index.js','dist/minigame/open-data/index.js');
 await copyFile('apps/minigame/game.json','dist/minigame/game.json');
 await writeFile('dist/minigame/project.config.json',JSON.stringify({appid,compileType:'game',projectname:variant==='product'?'battle-game':'battle-game-m0',setting:{es6:true,enhance:true,urlCheck:true},minigameRoot:'./'},null,2)+'\n');
 console.log('Built native game.js, '+variant+' / '+mode+'; configured endpoint: '+Boolean(endpoint));

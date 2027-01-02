@@ -14,7 +14,7 @@ import {createM0Server} from '../apps/server/src/server.ts';
 const canAnswer=(v:string[])=>v.some(line=>/^剩余约：[1-9]\d*秒$/.test(line));
 const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(f:()=>boolean,desc:string){const end=Date.now()+12000;while(Date.now()<end){if(f())return;await sleep(30)}throw new Error('UI timeout '+desc)}
-type DeviceProfile={width:number;height:number;clock:'wx-micros'|'standard-ms'|'wall-ms'};
+type DeviceProfile={width:number;height:number;clock:'wx-micros'|'standard-ms'|'wall-ms'|'wx-devtools-legacy-ms'};
 function device(source:string,id:string,latency=0,officialEndpoint?:string,profile:DeviceProfile={width:390,height:844,clock:'wall-ms'}){
  const lines:string[]=[];const draw:{text:string;x:number;y:number}[]=[];const rects:{x:number;y:number;w:number;h:number;fill:string}[]=[];const sockets=new Set<NodeWS>();const stats={requests:0,ws:0,arrayBuffer:0,logins:0};
  let outgoingDelay=latency;
@@ -28,6 +28,8 @@ function device(source:string,id:string,latency=0,officialEndpoint?:string,profi
  const storage=new Map<string,any>([['battle-m0-fixture-id',id]]);
  const wx={
   ...(profile.clock==='wx-micros'?{getPerformance:()=>({now:()=>Number(process.hrtime.bigint()/1000n)})}:{}),
+  ...(profile.clock==='wx-devtools-legacy-ms'?{getPerformance:()=>({now:()=>Number(process.hrtime.bigint())/1e6}),
+    getDeviceInfo:()=>{throw Error('older DevTools API shape');},getSystemInfoSync:()=>({platform:'devtools',windowWidth:profile.width,windowHeight:profile.height,pixelRatio:1})}:{}),
   getWindowInfo:()=>({windowWidth:profile.width,windowHeight:profile.height,pixelRatio:1}),
   createCanvas:()=>({width:390,height:844,getContext:()=>ctx2d}),
   getStorageSync:(k:string)=>storage.get(k),setStorageSync:(k:string,v:any)=>storage.set(k,v),removeStorageSync:(k:string)=>storage.delete(k),
@@ -417,4 +419,32 @@ test('A6 delayed native failure after next round cannot release its pending answ
    a.clickLabel('返回大厅');b.clickLabel('返回大厅');a.stop();b.stop();a=undefined;b=undefined;
   }
  }finally{a?.stop();b?.stop();await server.stop();}
+});
+
+test('MAC-CLOCK legacy simulator native milliseconds without global performance retain conservative weak-network deadline', {timeout:40000},async()=>{
+ const rule={version:'mac-clock-legacy-weak',questionCount:5,questionMs:5000,revealMs:1800,correctPoints:1};
+ const server=await createM0Server({connectionString:testDatabaseUrl,testScope,auth:{mode:'local-test',appId:'mac-clock-legacy',fixtureKey:'legacy-key'},rule,seed:true});
+ let fast:ReturnType<typeof device>|undefined,slow:ReturnType<typeof device>|undefined;
+ try{
+  execFileSync(process.execPath,['scripts/build-minigame.mjs'],{env:{...process.env,BG_CLIENT_MODE:'local-test',BG_CLIENT_ENDPOINT:server.url,BG_CLIENT_FIXTURE_KEY:'legacy-key'},stdio:'pipe'});
+  const src=await readFile('dist/minigame/game.js','utf8');
+  fast=device(src,'clock-legacy-native',0,undefined,{width:390,height:844,clock:'wx-micros'});
+  slow=device(src,'clock-legacy-devtools',750,undefined,{width:390,height:844,clock:'wx-devtools-legacy-ms'});
+  fast.clickLabel('进入匹配');slow.clickLabel('进入匹配');
+  await until(()=>fast!.lines.includes('第 1 / 5 题')&&slow!.lines.includes('第 1 / 5 题')&&canAnswer(fast!.lines)&&canAnswer(slow!.lines),'current round with normalized legacy clock');
+  const m=(await server.store.pool.query("select id,deadline_ms from bg_match where rule->>'version'='mac-clock-legacy-weak'")).rows[0];
+  const deadline=Number(m.deadline_ms);
+  fast.clickLabel(fast.lines.find(x=>x.startsWith('1. '))!);
+  await sleep(Math.max(0,deadline+310-Date.now()));
+  assert.equal((await server.store.getMatch(m.id))?.phase,'reveal');
+  const line=slow.lines.find(x=>x.includes('剩余约'));
+  console.log('MAC_CLOCK_LEGACY_CLOSE',JSON.stringify({serverAfterDeadline:Date.now()-deadline,slowLine:line,round:slow.lines.find(x=>x.includes('/ 5 题'))}));
+  assert.ok(!line||line==='剩余约：0秒','legacy DevTools displays a positive remaining time after authoritative close');
+  const sent=slow.answerCalls();slow.click(100,244);assert.equal(slow.answerCalls(),sent,'legacy UI cannot submit after authoritative close');
+  assert.equal((await server.store.pool.query('select count(*)::int n from bg_answer where match_id=$1 and round_no=0',[m.id])).rows[0].n,1);
+  await until(()=>fast!.lines.includes('第 2 / 5 题')&&slow!.lines.includes('第 2 / 5 题')&&canAnswer(fast!.lines)&&canAnswer(slow!.lines),'fresh second round remains playable');
+  const second=slow.lines.find(x=>x.includes('剩余约'))!;assert.ok(Number(second.match(/\d+/)![0])<=5,'next round must not inherit inflated legacy time');
+  slow.clickLabel(slow.lines.find(x=>x.startsWith('1. '))!);fast.clickLabel(fast.lines.find(x=>x.startsWith('1. '))!);
+  await until(()=>slow!.lines.includes('第 2 题：答案已记录'),'legacy simulator new valid answer accepted after conservative cutoff');
+ }finally{fast?.stop();slow?.stop();await server.stop();}
 });

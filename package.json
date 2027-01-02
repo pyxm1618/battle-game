@@ -19,6 +19,7 @@
     "@colyseus/schema": "5.0.53",
     "@colyseus/sdk": "0.18.11",
     "@colyseus/ws-transport": "0.18.7",
+    "@noble/hashes": "2.5.1",
     "drizzle-orm": "0.45.4",
     "express": "5.3.0",
     "pg": "8.23.1",
