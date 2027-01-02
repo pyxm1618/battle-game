@@ -1,6 +1,8 @@
 import {M0TestScope} from '../apps/server/src/isolated-db.ts';
 const testScope=await M0TestScope.open();
 const testDatabaseUrl=testScope.connectionString;
+// Preserve the exact M0 compatibility surface and regressions; full product tests build the product variant.
+process.env.BG_CLIENT_VARIANT='m0';
 after(()=>testScope.close());
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';

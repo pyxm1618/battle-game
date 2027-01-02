@@ -30,8 +30,9 @@ export function createAuthService(db:BattleStore,config:AuthConfig){
  };
  return {
   mode:config.mode,appId:config.appId,
-  async loginTest(id:string,key:string){if(config.mode!=='local-test'||!validCode(id)||typeof key!=='string'||!equal(key,config.fixtureKey))throw new Error('Test identity not permitted');return issue(id);},
+  async loginTest(id:string,key:string){if(config.mode!=='local-test'||!validCode(id)||id.startsWith('__bg_bot__:')||typeof key!=='string'||!equal(key,config.fixtureKey))throw new Error('Test identity not permitted');return issue(id);},
   async loginWechat(code:string){if(config.mode!=='wx-experience'||!validCode(code))throw new Error('WeChat login not enabled');const result=await config.exchange(code);return issue(result.openid);},
+  async logout(token:unknown){if(typeof token==='string'&&/^[A-Za-z0-9_-]{43}$/.test(token))await db.revokeSession(digest(token),config.mode,config.appId);},
   async authenticate(token:unknown):Promise<Principal|null>{
    if(typeof token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(token))return null;
    const playerId=await db.session(digest(token),config.mode,config.appId,Date.now());

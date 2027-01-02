@@ -4,16 +4,22 @@ import type {Pool,PoolClient,QueryResultRow} from 'pg';
 import {drizzle} from 'drizzle-orm/node-postgres';
 import {sql} from 'drizzle-orm';
 import {points} from '../../../packages/rules/scoring.ts';
+import {recordRating,backfillRating} from './domain/growth.ts';
+import {bankTopicPrefix,validTopic,topicTitle} from './domain/keys.ts';
+export type MatchMode='random'|'friend'|'bot';
+export interface MatchContext{mode:MatchMode;topic:string;environment:string;appId:string}
+export interface Profile{playerId:string;displayName:string;avatar:string;revision:number}
+const legacyContext:MatchContext={mode:'random',topic:'m0',environment:'legacy',appId:'legacy'};
 
 export interface Rule {version:string;questionCount:number;questionMs:number;revealMs:number;correctPoints:number}
 export interface Question {id:string;version:string;stem:string;options:{id:string;text:string}[];correctOptionId:string;explanation:string;source:string}
-export interface Match {id:string;roomId:string;releaseId:string;packId:string;participants:string[];rule:Rule;pack:Question[];phase:'open'|'reveal'|'finished'|'aborted';round:number;openedAt:number;deadline:number;revealUntil:number|null;revision:number;revealedCount:number}
+export interface Match {id:string;roomId:string;releaseId:string;packId:string;participants:string[];rule:Rule;pack:Question[];phase:'open'|'reveal'|'finished'|'aborted';round:number;openedAt:number;deadline:number;revealUntil:number|null;revision:number;revealedCount:number;mode:MatchMode;topic:string;environment:string;appId:string}
 export type StartResult={ok:true;match:Match}|{ok:false;reason:'NO_RELEASE'|'INSUFFICIENT_QUESTIONS'|'SEAT_NOT_READY'};
 class SeatNotReady extends Error {}
 function fromRow(r:QueryResultRow):Match{return {
  id:r.id,roomId:r.room_id,releaseId:r.release_id,packId:r.pack_id,participants:r.participants,
  rule:r.rule,pack:r.pack,phase:r.phase,round:r.round_no,openedAt:Number(r.opened_ms),
- deadline:Number(r.deadline_ms),revealUntil:r.reveal_until_ms===null?null:Number(r.reveal_until_ms),revision:r.revision,revealedCount:r.revealed_count
+ deadline:Number(r.deadline_ms),revealUntil:r.reveal_until_ms===null?null:Number(r.reveal_until_ms),revision:r.revision,revealedCount:r.revealed_count,mode:r.mode,topic:r.topic,environment:r.environment,appId:r.app_id
 }}
 function validQuestion(q:Question):boolean{
  return !!q.id&&!!q.version&&!!q.stem&&!!q.explanation&&!!q.source&&q.options?.length===4 &&
@@ -25,9 +31,10 @@ export class BattleStore{
  readonly pool:Pool;
  constructor(pool:Pool){this.pool=pool;this.orm=drizzle(pool);}
  async migrate(){
-  for(const migration of ['001_m0.sql','002_m0_revealed.sql']){
+  for(const migration of ['001_m0.sql','002_m0_revealed.sql','003_m1.sql','004_ops.sql','005_growth.sql','006_privacy.sql','007_ads.sql','008_settings.sql']){
    const source=await readFile(new URL('../../../db/migrations/'+migration,import.meta.url),'utf8');await this.pool.query(source);
   }
+  await this.tx(backfillRating);
   await this.orm.execute(sql`select 1`);
  }
  private async tx<T>(fn:(c:PoolClient)=>Promise<T>):Promise<T>{
@@ -36,13 +43,30 @@ export class BattleStore{
   catch(e){await c.query('ROLLBACK');throw e;} finally{c.release();}
  }
  async loginIdentity(environment:string,appId:string,subject:string):Promise<string>{
-  const r=await this.pool.query('insert into bg_player(id,environment,app_id,subject) values($1,$2,$3,$4) on conflict(environment,app_id,subject) do update set subject=excluded.subject returning id',[randomUUID(),environment,appId,subject]);return r.rows[0].id;
+  const r=await this.pool.query("insert into bg_player(id,environment,app_id,subject) values($1,$2,$3,$4) on conflict(environment,app_id,subject) do update set subject=excluded.subject where bg_player.kind='human' and not bg_player.disabled returning id",[randomUUID(),environment,appId,subject]);if(!r.rowCount)throw new Error('Account unavailable');return r.rows[0].id;
  }
+ async botIdentity(environment:string,appId:string,difficulty:string):Promise<string>{
+  // Reserved subjects cannot be supplied through auth; random nonce makes collisions impossible in practice.
+  const r=await this.pool.query("insert into bg_player(id,environment,app_id,subject,kind,display_name,avatar) values($1,$2,$3,$4,'bot','电脑','bot') returning id",[randomUUID(),environment,appId,'__bg_bot__:'+difficulty+':'+randomUUID()]);return r.rows[0].id;
+ }
+ async profile(playerId:string,environment:string,appId:string):Promise<Profile|null>{
+  const r=await this.pool.query("select id,display_name,avatar,profile_revision from bg_player where id=$1 and environment=$2 and app_id=$3 and kind='human' and not disabled",[playerId,environment,appId]);const v=r.rows[0];return v?{playerId:v.id,displayName:v.display_name,avatar:v.avatar??'blue',revision:v.profile_revision}:null;
+ }
+ async saveProfile(playerId:string,environment:string,appId:string,displayName:string,avatar:string,revision:number):Promise<Profile|null>{
+  const r=await this.pool.query("update bg_player set display_name=$4,avatar=$5,profile_revision=profile_revision+1 where id=$1 and environment=$2 and app_id=$3 and profile_revision=$6 and kind='human' and not disabled returning id,display_name,avatar,profile_revision",[playerId,environment,appId,displayName,avatar,revision]);const v=r.rows[0];return v?{playerId:v.id,displayName:v.display_name,avatar:v.avatar??'blue',revision:v.profile_revision}:null;
+ }
+ async catalog(environment:string,appId:string){
+  const prefix=bankTopicPrefix(environment,appId);
+  const r=await this.pool.query("select b.topic,r.id,t.label,coalesce(jsonb_array_length(r.questions),0)::int n from bg_bank b left join bg_release r on r.id=b.active_release_id left join bg_ops_taxon t on t.kind='topic' and b.topic=('['||to_json(t.environment)::text||','||to_json(t.app_id)::text||','||to_json(t.id)::text||']') where left(b.topic,length($1))=$1 order by b.topic",[prefix]);
+  return r.rows.flatMap(v=>{try{const [e,a,t]=JSON.parse(v.topic);return e===environment&&a===appId&&validTopic(t)?[{topic:t,title:v.label??topicTitle(t),questionCount:v.n,available:!!v.id}]:[];}catch{return [];}});
+ }
+ async abortOrphaned(environment:string,appId:string){await this.pool.query("update bg_match set phase='aborted',revision=revision+1 where environment=$1 and app_id=$2 and phase in ('open','reveal')",[environment,appId]);}
  async saveSession(digest:string,playerId:string,environment:string,appId:string,expires:number){
   await this.pool.query('insert into bg_session values($1,$2,$3,$4,$5)',[digest,playerId,environment,appId,expires]);
  }
+ async revokeSession(digest:string,environment:string,appId:string){await this.pool.query('delete from bg_session where digest=$1 and environment=$2 and app_id=$3',[digest,environment,appId]);}
  async session(digest:string,environment:string,appId:string,now:number){
-  const r=await this.pool.query('select player_id from bg_session where digest=$1 and environment=$2 and app_id=$3 and expires_ms>$4',[digest,environment,appId,now]);
+  const r=await this.pool.query("select s.player_id from bg_session s join bg_player p on p.id=s.player_id and p.environment=s.environment and p.app_id=s.app_id where s.digest=$1 and s.environment=$2 and s.app_id=$3 and s.expires_ms>$4 and p.kind='human' and not p.disabled",[digest,environment,appId,now]);
   return r.rows[0]?.player_id as string|undefined;
  }
  // No public endpoint: these are M0 fixture/admin-test primitives. Future approval workflow is M2.
@@ -56,7 +80,7 @@ export class BattleStore{
   });
  }
  async withdraw(topic:string){await this.tx(async c=>{await c.query('select topic from bg_bank where topic=$1 for update',[topic]);await c.query('update bg_bank set active_release_id=null where topic=$1',[topic]);});}
- async startMatch(roomId:string,topic:string,participants:string[],rule:Rule,now:number,ready:()=>boolean=()=>true):Promise<StartResult>{
+ async startMatch(roomId:string,topic:string,participants:string[],rule:Rule,now:number,ready:()=>boolean=()=>true,context:MatchContext=legacyContext):Promise<StartResult>{
   if(participants.length!==2||new Set(participants).size!==2||!Number.isInteger(rule.questionCount)||rule.questionCount<1||rule.questionCount>100||
    !Number.isInteger(rule.questionMs)||rule.questionMs<100||!Number.isInteger(rule.revealMs)||rule.revealMs<0||!Number.isInteger(rule.correctPoints)||rule.correctPoints<0)throw new Error('Invalid rule/participants');
   try{return await this.tx(async c=>{
@@ -71,8 +95,8 @@ export class BattleStore{
    if(!ready())throw new SeatNotReady();
    const pack=qs.slice(0,rule.questionCount); // stable fixture order; future selection policy not frozen
    const openedAt=Math.max(now,Date.now());
-   const res=await c.query('insert into bg_match (id,room_id,release_id,pack_id,participants,rule,pack,phase,round_no,opened_ms,deadline_ms,reveal_until_ms,revision) values($1,$2,$3,$4,$5,$6,$7,\'open\',0,$8,$9,null,1) returning *',
-     [randomUUID(),roomId,releaseId,randomUUID(),JSON.stringify(participants),JSON.stringify(rule),JSON.stringify(pack),openedAt,openedAt+rule.questionMs]);
+   const res=await c.query('insert into bg_match (id,room_id,release_id,pack_id,participants,rule,pack,phase,round_no,opened_ms,deadline_ms,reveal_until_ms,revision,mode,topic,environment,app_id) values($1,$2,$3,$4,$5,$6,$7,\'open\',0,$8,$9,null,1,$10,$11,$12,$13) returning *',
+     [randomUUID(),roomId,releaseId,randomUUID(),JSON.stringify(participants),JSON.stringify(rule),JSON.stringify(pack),openedAt,openedAt+rule.questionMs,context.mode,context.topic,context.environment,context.appId]);
    if(!ready())throw new SeatNotReady();
    return {ok:true,match:fromRow(res.rows[0])};
   });}catch(e){if(e instanceof SeatNotReady)return {ok:false,reason:'SEAT_NOT_READY'};throw e;}
@@ -112,6 +136,7 @@ export class BattleStore{
     const rows=await c.query('select player_id, sum(score)::int n from bg_answer where match_id=$1 group by player_id',[id]);
     const scores=Object.fromEntries(m.participants.map(p=>[p,0]));for(const row of rows.rows)scores[row.player_id]=row.n;
     await c.query('insert into bg_result values($1,$2,$3) on conflict do nothing',[id,JSON.stringify(scores),now]);
+    await recordRating(c,m,scores,now);
     const done=await c.query("update bg_match set phase='finished',revision=revision+1 where id=$1 returning *",[id]);return fromRow(done.rows[0]);
    }
    const openedAt=Math.max(now,Date.now());
@@ -134,7 +159,7 @@ export class BattleStore{
    ownChoice:answers.find(a=>a.player===playerId&&a.round===roundNo)?.option??null,
    points:Object.fromEntries(m.participants.map(p=>[p,answers.find(a=>a.player===p&&a.round===roundNo)?.score??0]))
   }));
-  return {matchId:m.id,packVersionId:m.packId,ruleVersion:m.rule.version,rule:{...m.rule},questionCount:m.pack.length,roundNo:m.round,revision:m.revision,phase:m.phase,deadline:m.deadline,serverTime:Date.now(),
+  return {matchId:m.id,mode:m.mode,topic:m.topic,packVersionId:m.packId,ruleVersion:m.rule.version,rule:{...m.rule},questionCount:m.pack.length,roundNo:m.round,revision:m.revision,phase:m.phase,deadline:m.deadline,serverTime:Date.now(),
    participants:m.participants.map(p=>({id:p,answered:answers.some(a=>a.player===p&&a.round===m.round),score:safeScores[p]})),
    ownChoice:answers.find(a=>a.player===playerId&&a.round===m.round)?.option??null,
    history,
