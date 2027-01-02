@@ -1,0 +1,374 @@
+{
+  "status": "ISOLATED_SAMPLE_ONLY",
+  "note": "2027-01-01有出处原创题库草稿，隔离演示可用；未经运营审核不得生产发布。",
+  "topics": {
+    "general": [
+      {
+        "id": "draft-g01",
+        "version": "sample-v1",
+        "stem": "太阳系八颗行星中，哪一颗的体积最大？",
+        "options": [
+          {
+            "id": "a",
+            "text": "土星"
+          },
+          {
+            "id": "b",
+            "text": "木星"
+          },
+          {
+            "id": "c",
+            "text": "地球"
+          },
+          {
+            "id": "d",
+            "text": "海王星"
+          }
+        ],
+        "correctOptionId": "b",
+        "explanation": "木星是太阳系中体积最大的行星。",
+        "source": "https://science.nasa.gov/solar-system/planets/"
+      },
+      {
+        "id": "draft-g02",
+        "version": "sample-v1",
+        "stem": "以下四颗岩石行星中，哪一颗表面平均温度最高？",
+        "options": [
+          {
+            "id": "a",
+            "text": "水星"
+          },
+          {
+            "id": "b",
+            "text": "火星"
+          },
+          {
+            "id": "c",
+            "text": "地球"
+          },
+          {
+            "id": "d",
+            "text": "金星"
+          }
+        ],
+        "correctOptionId": "d",
+        "explanation": "金星的大气具有很强的温室效应，因此它比距离太阳更近的水星还热。",
+        "source": "https://science.nasa.gov/venus/venus-facts/"
+      },
+      {
+        "id": "draft-g03",
+        "version": "sample-v1",
+        "stem": "按面积比较，地球上最大的大洋是哪一个？",
+        "options": [
+          {
+            "id": "a",
+            "text": "太平洋"
+          },
+          {
+            "id": "b",
+            "text": "北冰洋"
+          },
+          {
+            "id": "c",
+            "text": "印度洋"
+          },
+          {
+            "id": "d",
+            "text": "大西洋"
+          }
+        ],
+        "correctOptionId": "a",
+        "explanation": "太平洋拥有世界最大的大洋水域。",
+        "source": "https://oceanservice.noaa.gov/facts/biggestocean.html"
+      },
+      {
+        "id": "draft-g04",
+        "version": "sample-v1",
+        "stem": "下面哪种哺乳动物能依靠自身拍动翅膀持续飞行，而不只是滑翔？",
+        "options": [
+          {
+            "id": "a",
+            "text": "鼯鼠"
+          },
+          {
+            "id": "b",
+            "text": "鼯猴"
+          },
+          {
+            "id": "c",
+            "text": "蝙蝠"
+          },
+          {
+            "id": "d",
+            "text": "树袋熊"
+          }
+        ],
+        "correctOptionId": "c",
+        "explanation": "蝙蝠能够主动扇动翼膜飞行；鼯鼠和鼯猴主要依靠滑翔跨越树木。",
+        "source": "https://avpreservation.si.edu/spotlight/bats/batfacts?page=1"
+      },
+      {
+        "id": "draft-g05",
+        "version": "sample-v1",
+        "stem": "北京故宫的紫禁城曾主要作为哪两个朝代的皇宫？",
+        "options": [
+          {
+            "id": "a",
+            "text": "宋、元"
+          },
+          {
+            "id": "b",
+            "text": "唐、宋"
+          },
+          {
+            "id": "c",
+            "text": "明、清"
+          },
+          {
+            "id": "d",
+            "text": "秦、汉"
+          }
+        ],
+        "correctOptionId": "c",
+        "explanation": "故宫博物院建立于明、清两朝使用的紫禁城之上。",
+        "source": "https://www.dpm.org.cn/About.html"
+      },
+      {
+        "id": "draft-g06",
+        "version": "sample-v1",
+        "stem": "地球近地面的空气，按干空气体积计算，含量最高的气体是什么？",
+        "options": [
+          {
+            "id": "a",
+            "text": "氧气"
+          },
+          {
+            "id": "b",
+            "text": "氮气"
+          },
+          {
+            "id": "c",
+            "text": "二氧化碳"
+          },
+          {
+            "id": "d",
+            "text": "氩气"
+          }
+        ],
+        "correctOptionId": "b",
+        "explanation": "氮气约占干空气体积的78%，比氧气含量更高。",
+        "source": "https://www.usgs.gov/water-science-school/science/nitrogen-and-water"
+      },
+      {
+        "id": "draft-g07",
+        "version": "sample-v1",
+        "stem": "传统二十四节气主要依据哪种天文周期划分？",
+        "options": [
+          {
+            "id": "a",
+            "text": "月球绕地球公转"
+          },
+          {
+            "id": "b",
+            "text": "地球绕自身轴自转"
+          },
+          {
+            "id": "c",
+            "text": "太阳的周年视运动"
+          },
+          {
+            "id": "d",
+            "text": "太阳黑子变化周期"
+          }
+        ],
+        "correctOptionId": "c",
+        "explanation": "二十四节气把太阳周年视运动划分为二十四段，用于认识季节变化。",
+        "source": "https://www.mct.gov.cn/whzx/bnsj/dwwhllj/201612/t20161214_773196.html"
+      }
+    ],
+    "spring": [
+      {
+        "id": "draft-s01",
+        "version": "sample-v1",
+        "stem": "中国传统农历新年的第一天是正月哪一天？",
+        "options": [
+          {
+            "id": "a",
+            "text": "十四"
+          },
+          {
+            "id": "b",
+            "text": "初一"
+          },
+          {
+            "id": "c",
+            "text": "初七"
+          },
+          {
+            "id": "d",
+            "text": "十五"
+          }
+        ],
+        "correctOptionId": "b",
+        "explanation": "农历正月初一是中国传统新年的第一天。",
+        "source": "https://wlt.hubei.gov.cn/hbsfwzwhycw/mtgz/xwdt/202412/t20241230_5482137.shtml"
+      },
+      {
+        "id": "draft-s02",
+        "version": "sample-v1",
+        "stem": "在中国传统农历节日中，正月十五对应哪一个节日？",
+        "options": [
+          {
+            "id": "a",
+            "text": "中秋节"
+          },
+          {
+            "id": "b",
+            "text": "重阳节"
+          },
+          {
+            "id": "c",
+            "text": "端午节"
+          },
+          {
+            "id": "d",
+            "text": "元宵节"
+          }
+        ],
+        "correctOptionId": "d",
+        "explanation": "农历正月十五是元宵节。",
+        "source": "https://scjgj.beijing.gov.cn/hdjl/xfts/202302/t20230202_2910827.html"
+      },
+      {
+        "id": "draft-s03",
+        "version": "sample-v1",
+        "stem": "按照中国常见十二生肖的顺序，龙之后是哪一种动物？",
+        "options": [
+          {
+            "id": "a",
+            "text": "蛇"
+          },
+          {
+            "id": "b",
+            "text": "羊"
+          },
+          {
+            "id": "c",
+            "text": "马"
+          },
+          {
+            "id": "d",
+            "text": "猴"
+          }
+        ],
+        "correctOptionId": "a",
+        "explanation": "通常采用的十二生肖顺序中，龙之后是蛇，接着是马。",
+        "source": "https://english.shanghai.gov.cn/en-LearnChinese/20250124/5403598ce0624e5ab6ed2844c9fb7b3a.html"
+      },
+      {
+        "id": "draft-s04",
+        "version": "sample-v1",
+        "stem": "过年时，门上常见的上下两句对仗吉祥语所组成的传统门饰叫作什么？",
+        "options": [
+          {
+            "id": "a",
+            "text": "年画"
+          },
+          {
+            "id": "b",
+            "text": "窗花"
+          },
+          {
+            "id": "c",
+            "text": "春联"
+          },
+          {
+            "id": "d",
+            "text": "灯谜"
+          }
+        ],
+        "correctOptionId": "c",
+        "explanation": "春联通常以对仗的上下联传达新春祝愿。",
+        "source": "https://www.nopss.gov.cn/n1/2022/0127/c441752-32341302.html"
+      },
+      {
+        "id": "draft-s05",
+        "version": "sample-v1",
+        "stem": "常见年夜饭寓意中，整条鱼主要让人联想到哪句吉祥话？",
+        "options": [
+          {
+            "id": "a",
+            "text": "步步高升"
+          },
+          {
+            "id": "b",
+            "text": "年年有余"
+          },
+          {
+            "id": "c",
+            "text": "一马当先"
+          },
+          {
+            "id": "d",
+            "text": "岁岁平安"
+          }
+        ],
+        "correctOptionId": "b",
+        "explanation": "鱼与余读音相同，因此不少家庭用鱼表达年年富足的祝福。各地年夜饭并不完全相同。",
+        "source": "https://www.fmprc.gov.cn/zwbd_673032/wjzs/202402/t20240208_11243522.shtml"
+      },
+      {
+        "id": "draft-s06",
+        "version": "sample-v1",
+        "stem": "下列食品中，哪一种是中国许多地方元宵节常见的圆形糯米食品？",
+        "options": [
+          {
+            "id": "a",
+            "text": "月饼"
+          },
+          {
+            "id": "b",
+            "text": "粽子"
+          },
+          {
+            "id": "c",
+            "text": "春饼"
+          },
+          {
+            "id": "d",
+            "text": "汤圆"
+          }
+        ],
+        "correctOptionId": "d",
+        "explanation": "汤圆以糯米为主要原料，常在元宵节吃；各地也有元宵等不同做法。",
+        "source": "https://amr.hunan.gov.cn/amr/ztx/cjxxx/202202/t20220214_22481086.html"
+      },
+      {
+        "id": "draft-s07",
+        "version": "sample-v1",
+        "stem": "联合国教科文组织于哪一年将中国的“春节——中国人庆祝传统新年的社会实践”列入人类非物质文化遗产代表作名录？",
+        "options": [
+          {
+            "id": "a",
+            "text": "2024年"
+          },
+          {
+            "id": "b",
+            "text": "2012年"
+          },
+          {
+            "id": "c",
+            "text": "2016年"
+          },
+          {
+            "id": "d",
+            "text": "2020年"
+          }
+        ],
+        "correctOptionId": "a",
+        "explanation": "这一项目在2024年获得列入人类非物质文化遗产代表作名录的决定。",
+        "source": "https://www.mct.gov.cn/wlbphone/wlbydd/xxfb/jiaodianxinwen/202412/t20241205_956718.html"
+      }
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "deviceOrientation": "portrait",
+  "showStatusBar": false,
+  "networkTimeout": {
+    "request": 6000,
+    "connectSocket": 6000
+  },
+  "openDataContext": "open-data"
+}
